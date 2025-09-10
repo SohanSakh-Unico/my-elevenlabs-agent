@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import { React, useState } from 'react';
 import { useConversation } from '@elevenlabs/react';
 import './App.css';
-import { FiMic, FiPhone, FiLoader, FiPlayCircle } from 'react-icons/fi';
+import { FiMic, FiPhone, FiLoader, FiPlayCircle, FiDownload } from 'react-icons/fi';
+import Papa from 'papaparse';
 
-// A new component to beautifully display the JSON data from tool calls
+// This component is now being used again for the preview!
 const JsonViewer = ({ data }) => {
   if (!data) return null;
 
@@ -12,7 +13,7 @@ const JsonViewer = ({ data }) => {
       {Object.entries(data).map(([key, value]) => {
         const valueToDisplay =
           typeof value === 'object' && value !== null
-            ? JSON.stringify(value, null, 2) // Pretty print nested objects
+            ? JSON.stringify(value, null, 2)
             : String(value || 'N/A');
 
         return (
@@ -28,9 +29,12 @@ const JsonViewer = ({ data }) => {
 
 
 const App = () => {
-  const [toolLogs, setToolLogs] = useState([]);
   const [aiMessage, setAiMessage] = useState('');
-  const [callStatus, setCallStatus] = useState('idle'); // 'idle', 'connecting', 'active', 'speaking'
+  const [callStatus, setCallStatus] = useState('idle');
+
+  const [previewData, setPreviewData] = useState([]);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState(null);
 
   const { startSession, sendMessage, websocket } = useConversation({
     agentId: process.env.REACT_APP_AGENT_ID,
@@ -46,20 +50,6 @@ const App = () => {
       console.error('Error:', error);
       setAiMessage('An error occurred. Please try again.');
       setCallStatus('idle');
-    },
-    clientTools: {
-      log_call_details: async (payload) => {
-        console.log('Full payload received for call details:', payload);
-        const details = payload.log_call_details;
-        if (!details) {
-          console.error('Call details object was not found in the payload.');
-          return;
-        }
-        setToolLogs((prevLogs) => [
-          ...prevLogs,
-          { type: 'call_details', data: details },
-        ]);
-      },
     },
   });
 
@@ -86,7 +76,6 @@ const App = () => {
   
   const handleStartSpeaking = () => {
     if (callStatus !== 'active') return;
-
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
       alert("Speech recognition is not supported in your browser.");
@@ -95,25 +84,78 @@ const App = () => {
     const recognition = new SpeechRecognition();
     recognition.lang = 'en-US';
     recognition.interimResults = false;
-    
     setCallStatus('speaking');
-
     recognition.onresult = (event) => {
       handleUserInput(event.results[0][0].transcript);
     };
-
     recognition.onend = () => {
-      setCallStatus('active'); // Return to active after speaking
+      setCallStatus('active');
     };
-
     recognition.onerror = (event) => {
       console.error('Speech recognition error:', event.error);
       setCallStatus('active');
     };
-    
     recognition.start();
   };
 
+  const handleLoadData = async () => {
+    setIsLoading(true);
+    setError(null);
+    setPreviewData([]);
+    try {
+      const apiUrl = process.env.REACT_APP_API_URL || 'http://localhost:8080/api'; // Ensure this port is correct
+      const response = await fetch(`${apiUrl}/downloadCSV`);
+      if (!response.ok) {
+        throw new Error(`Failed to fetch data: ${response.statusText}`);
+      }
+      const csvText = await response.text();
+      
+      Papa.parse(csvText, {
+        header: true,
+        skipEmptyLines: true,
+        complete: (results) => {
+          setPreviewData(results.data);
+        },
+      });
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleDownloadCsv = () => {
+    if (previewData.length === 0) return;
+    
+    const csv = Papa.unparse(previewData);
+    
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    const timestamp = new Date().toISOString().slice(0, 10);
+    link.setAttribute('download', `calls-export-${timestamp}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  };
+
+  // NEW: A helper function to render cell content intelligently
+  const renderCellContent = (cellValue) => {
+    // Check if the cell value is a string and looks like a JSON object
+    if (typeof cellValue === 'string' && cellValue.startsWith('{') && cellValue.endsWith('}')) {
+      try {
+        const parsedJson = JSON.parse(cellValue);
+        // If it parses successfully, use the JsonViewer component
+        return <JsonViewer data={parsedJson} />;
+      } catch (e) {
+        // If it fails to parse, it's just a regular string
+        return cellValue;
+      }
+    }
+    // For all other data types (numbers, etc.), return as is
+    return cellValue;
+  };
 
   return (
     <div className="app-container">
@@ -123,7 +165,6 @@ const App = () => {
           {callStatus.replace('_', ' ')}
         </div>
       </header>
-
       <main className="main-content">
         <div className="card call-control-card">
           <h2>Call Controls</h2>
@@ -134,11 +175,7 @@ const App = () => {
               disabled={callStatus !== 'idle'}
               className="control-button start-button"
             >
-              {callStatus === 'connecting' ? (
-                <FiLoader className="icon-spin" />
-              ) : (
-                <FiPhone />
-              )}
+              {callStatus === 'connecting' ? <FiLoader className="icon-spin" /> : <FiPhone />}
               {callStatus === 'connecting' ? 'Connecting...' : 'Start Call'}
             </button>
             <button
@@ -151,25 +188,51 @@ const App = () => {
             </button>
           </div>
         </div>
-
         <div className="card ai-response-card">
           <h2>AI Response</h2>
           <div className="ai-message-box">
              {aiMessage || 'AI is waiting for you to start the call...'}
           </div>
         </div>
-
-        <div className="card tool-log-card">
-          <h2>Live Tool Log</h2>
-          <div className="tool-log-content">
-            {toolLogs.length > 0 ? (
-              toolLogs.map((log, index) => (
-                <div key={index} className="log-item">
-                  {log.type === 'call_details' && <JsonViewer data={log.data} />}
-                </div>
-              ))
+        <div className="card data-export-card">
+          <div className="card-header">
+            <h2>Data Export</h2>
+          </div>
+          <p>Load records from the database to preview them before downloading.</p>
+          <div className="button-group" style={{ marginBottom: '20px' }}>
+            <button onClick={handleLoadData} disabled={isLoading} className="control-button">
+              {isLoading && <FiLoader className="icon-spin" />}
+              {isLoading ? 'Loading Data...' : 'Load & Preview Data'}
+            </button>
+            <button onClick={handleDownloadCsv} disabled={previewData.length === 0} className="control-button download-button">
+              <FiDownload />
+              Download CSV
+            </button>
+          </div>
+          <div className="preview-content">
+            {error && <p className="no-logs-message" style={{ color: 'red' }}>Error: {error}</p>}
+            {previewData.length > 0 ? (
+              <div className="table-container">
+                <table>
+                  <thead>
+                    <tr>
+                      {Object.keys(previewData[0]).map((header) => <th key={header}>{header}</th>)}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {previewData.map((row, index) => (
+                      <tr key={index}>
+                        {/* MODIFIED: Use the new render function for each cell */}
+                        {Object.values(row).map((cell, cellIndex) => (
+                          <td key={cellIndex}>{renderCellContent(cell)}</td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             ) : (
-              <p className="no-logs-message">No tools have been triggered yet.</p>
+              !isLoading && !error && <p className="no-logs-message">Click "Load & Preview Data" to see records.</p>
             )}
           </div>
         </div>

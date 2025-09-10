@@ -109,7 +109,7 @@ body {
     grid-column: 2 / 3;
     grid-row: 1 / 2;
   }
-  .tool-log-card {
+  .data-export-card {
     grid-column: 1 / -1;
     grid-row: 2 / 3;
   }
