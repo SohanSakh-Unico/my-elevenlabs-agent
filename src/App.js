@@ -178,14 +178,14 @@ const App = () => {
               {callStatus === 'connecting' ? <FiLoader className="icon-spin" /> : <FiPhone />}
               {callStatus === 'connecting' ? 'Connecting...' : 'Start Call'}
             </button>
-            <button
+            {/* <button
               onClick={handleStartSpeaking}
               disabled={callStatus !== 'active'}
               className="control-button speak-button"
             >
               <FiMic />
               {callStatus === 'speaking' ? 'Listening...' : 'Speak'}
-            </button>
+            </button> */}
           </div>
         </div>
         <div className="card ai-response-card">
